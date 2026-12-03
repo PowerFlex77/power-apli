@@ -1261,18 +1261,17 @@ function parseGpsText(s) {
 
 function serverPayload(b) {
   const o = { ...b };
-  delete o.lid; delete o._supaId; delete o._sync;
+  delete o.lid; delete o._supaId; delete o._sync; delete o._photosLeft;
   o.photos = (b.photos || []).map(p => ({ url: p.url || null, name: p.name || '' }));
   return o;
 }
 
 async function pushBon(b) {
   // 1) photos pas encore envoyées (un échec n'empêche pas l'envoi du bon lui-même)
-  let photoErr = null;
   for (const p of b.photos) {
     if (!p.url) {
       try { p.url = await uploadPhoto(b.num, p); }
-      catch (e) { photoErr = photoErr || new Error('Photo ' + p.name + ' : ' + errMsg(e)); }
+      catch (e) { console.warn('Photo non envoyée (nouvel essai plus tard)', p.name, e); }
     }
   }
   // 2) adresse GPS différée → vraie adresse dès que le réseau est là
@@ -1300,10 +1299,10 @@ async function pushBon(b) {
   if (cur && cur !== b) {
     if (!cur._supaId) cur._supaId = supaId;
     await dbPutBon(cur);
-    if (photoErr) throw photoErr;
     return;
   }
-  if (photoErr) { await dbPutBon(b); throw photoErr; }   // le bon est en ligne, les photos restent à envoyer
+  // Photos non envoyées : aucune erreur affichée, nouvel essai automatique à la prochaine synchro
+  if (b.photos.some(p => !p.url)) b._photosLeft = true; else delete b._photosLeft;
   b._sync = 'synced';
   await dbPutBon(b);
 }
@@ -1359,6 +1358,7 @@ async function pullFromServer() {
     const local = localBySupa.get(row.id);
     if (local && local._sync !== 'synced') continue;          // modification locale en attente
     const merged = { ...row.data, _supaId: row.id, _sync: 'synced', lid: local ? local.lid : newLid() };
+    if (local && local._photosLeft) merged._photosLeft = true;
     const lp = local ? local.photos || [] : [];
     merged.photos = (merged.photos || []).map(p => {
       const m = lp.find(x => x.name && x.name === p.name && x.src);
@@ -1382,8 +1382,9 @@ async function pullFromServer() {
   }
 }
 
+let resyncAsked = false;
 async function syncAll(manual = false) {
-  if (syncing) return;
+  if (syncing) { resyncAsked = true; return; }   // une synchro est en cours : on en refera une juste après
   if (!supa) { supaReady = false; refreshSyncBadge(); if (manual) toast('⚠️ Connexion au serveur indisponible'); return; }
   if (!navigator.onLine) { supaReady = false; refreshSyncBadge(); if (manual) toast('📴 Pas de réseau pour le moment'); return; }
 
@@ -1400,7 +1401,7 @@ async function syncAll(manual = false) {
       await kvSet('pendingDeletes', pendingDeletes);
     }
     // 2) bons (et leurs photos) en attente
-    for (const b of bons.filter(x => x._sync !== 'synced')) {
+    for (const b of bons.filter(x => x._sync !== 'synced' || x._photosLeft)) {
       try { await pushBon(b); }
       catch (e) { console.warn('Envoi bon', b.num, e); failed++; syncErrors.push(b.num + ' : ' + errMsg(e)); }
     }
@@ -1421,6 +1422,7 @@ async function syncAll(manual = false) {
   renderBonsList();
   renderCatalogue();
   refreshSyncBadge();
+  if (resyncAsked) { resyncAsked = false; setTimeout(() => syncAll(), 300); }
   if (manual) {
     if (supaReady && !pendingCount()) toast('✅ Tout est synchronisé');
     else if (syncErrors.length) toast('⚠️ ' + syncErrors[0].slice(0, 110));
@@ -1467,8 +1469,17 @@ async function initApp() {
 
 window.addEventListener('online',  () => syncAll());
 window.addEventListener('offline', () => { supaReady = false; refreshSyncBadge(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && pendingCount()) syncAll(); });
-setInterval(() => { if (navigator.onLine && pendingCount()) syncAll(); }, 60000);
+// Synchro automatique : envoie ce qui est en attente ET relit le serveur (changements faits sur un autre appareil)
+let lastAutoSync = 0;
+function autoSync(minGap) {
+  if (!navigator.onLine || document.hidden) return;
+  if (Date.now() - lastAutoSync < minGap) return;
+  lastAutoSync = Date.now();
+  syncAll();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) autoSync(10000); });
+window.addEventListener('focus', () => autoSync(10000));
+setInterval(() => autoSync(0), 45000);
 
 // ============================================================
 // TABS
