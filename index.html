@@ -1129,10 +1129,22 @@
         <button class="btn-import" onclick="dgConfirm()" style="padding:12px 16px">✔ Ajouter</button>
       </div>
       <div id="kpDg"></div>
+      <div id="dgLast"></div>
       <div style="margin-top:8px"><button class="btn-icon" onclick="toggleDouchette()">⏹ Arrêter la douchette</button></div>
     </div>
     <div id="reap-summary" style="font-size:.8rem;color:var(--text2);margin-bottom:8px"></div>
     <div id="reap-list"></div>
+  </div>
+</div>
+
+<div id="qtyModal" style="display:none;position:fixed;inset:0;z-index:10002;background:rgba(0,0,0,.55);align-items:flex-end;justify-content:center">
+  <div class="scan-sheet" style="display:block;width:100%;max-width:520px">
+    <label>Modifier la quantité</label>
+    <div class="reap-ref" id="qeRef" style="margin:4px 0 2px"></div>
+    <div class="scan-des" id="qeDes"></div>
+    <input type="text" class="q" id="qeVal" inputmode="none" readonly>
+    <div id="kpQe"></div>
+    <div class="scan-btns"><button class="no" onclick="closeQtyEdit()">Annuler</button><button class="ok" onclick="confirmQtyEdit()">✔ Valider</button></div>
   </div>
 </div>
 
@@ -1575,7 +1587,7 @@ function renderReappro() {
   box.innerHTML = '<table class="reap-table"><thead><tr><th>Référence / Désignation</th><th style="text-align:center">Qté</th><th></th></tr></thead><tbody>' +
     reappro.map((r, i) =>
       '<tr class="' + (r.ref === scanFlashRef ? 'reap-flash' : '') + '"><td><div class="reap-ref">' + escHtml(r.ref) + '</div><div class="reap-des">' + escHtml(r.des || '') + '</div></td>' +
-      '<td style="text-align:center"><input class="reap-qty" type="text" inputmode="decimal" value="' + escHtml(fmtQty(r.qty)) + '" onchange="reapSetQty(' + i + ',this.value)"></td>' +
+      '<td style="text-align:center"><input class="reap-qty" type="text" inputmode="none" readonly value="' + escHtml(fmtQty(r.qty)) + '" onclick="openQtyEdit(' + i + ')" style="cursor:pointer"></td>' +
       '<td><button class="reap-del" onclick="reapDel(' + i + ')" title="Supprimer">🗑️</button></td></tr>').join('') +
     '</tbody></table>';
   scanFlashRef = null;
@@ -1640,6 +1652,7 @@ function keypadHtml(id) {
 }
 function kpPress(id, k) {
   const el = document.getElementById(id); let v = el.value;
+  if (el.dataset.fresh === '1') { el.dataset.fresh = '0'; if (k !== '⌫') v = ''; }
   if (k === '⌫') v = v.slice(0, -1);
   else if (k === ',') { if (v && !/[.,]/.test(v)) v += ','; }
   else v += k;
@@ -1784,6 +1797,32 @@ function scanCancel() {
   scanPaused = false; scanLastAt = Date.now();
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden && scanStream) closeScanner(); });
+// ---- modification d'une quantité (pavé intégré, marche même avec une douchette branchée) ----
+let qeIdx = -1;
+function openQtyEdit(i) {
+  const r = reappro[i]; if (!r) return;
+  qeIdx = i;
+  document.getElementById('qeRef').textContent = r.ref;
+  document.getElementById('qeDes').textContent = r.des || '';
+  const el = document.getElementById('qeVal'); el.value = fmtQty(r.qty); el.dataset.fresh = '1';
+  document.getElementById('qtyModal').style.display = 'flex';
+}
+function closeQtyEdit() { document.getElementById('qtyModal').style.display = 'none'; qeIdx = -1; if (dgActive) dgRefocus(true); }
+async function confirmQtyEdit() {
+  const q = parseQty(document.getElementById('qeVal').value);
+  if (!reappro[qeIdx]) { closeQtyEdit(); return; }
+  if (isNaN(q) || q <= 0) { toast('⚠️ Quantité invalide'); return; }
+  reappro[qeIdx].qty = q; await saveReappro(); renderReappro(); dgShowLast();
+  toast('✅ Quantité = ' + fmtQty(q)); closeQtyEdit();
+}
+let dgLastRef = '';
+function dgShowLast() {
+  const box = document.getElementById('dgLast'); if (!box) return;
+  const i = reappro.findIndex(r => r.ref === dgLastRef);
+  if (i < 0) { box.innerHTML = ''; return; }
+  box.innerHTML = '<div style="display:flex;align-items:center;gap:8px;background:#fff;border-radius:8px;padding:8px 10px;margin:8px 0;font-size:.85rem"><div style="flex:1"><b>' + escHtml(reappro[i].ref) + '</b> — ' + fmtQty(reappro[i].qty) + ' pièce(s)</div><button class="btn-icon" onclick="openQtyEdit(' + i + ')">✎ Modifier la quantité</button></div>';
+}
+
 // ---- douchette (scanner Bluetooth / USB qui "tape" le code comme un clavier) ----
 let dgActive = false;
 function dgPlusOne() { return document.getElementById('dgPlusOne').checked; }
@@ -1834,6 +1873,7 @@ async function dgConfirm() {
   if (isNaN(q) || q <= 0) { toast('Indiquez une quantité'); document.getElementById('dgQty').focus(); return; }
   await addReappro(ref, q);
   toast('✅ ' + ref + ' × ' + fmtQty(q));
+  dgLastRef = ref; dgShowLast();
   dgReset();
 }
 
@@ -1859,6 +1899,7 @@ async function initApp() {
   renderReappro();
   document.getElementById('kpScan').innerHTML = keypadHtml('scanQty');
   document.getElementById('kpDg').innerHTML = keypadHtml('dgQty');
+  document.getElementById('kpQe').innerHTML = keypadHtml('qeVal');
   initNewBon();
   refreshSyncBadge();
   registerSW();
