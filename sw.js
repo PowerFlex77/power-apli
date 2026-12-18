@@ -1,6 +1,6 @@
 // Service worker — BL Power Flex (fonctionne sans réseau)
 // Incrémenter VERSION à chaque mise à jour de l'appli pour forcer le rafraîchissement du cache
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'blpf-' + VERSION;
 const FILES = [
   './',
@@ -10,8 +10,7 @@ const FILES = [
   './icon-512.png',
   './libs/xlsx.full.min.js',
   './libs/jspdf.umd.min.js',
-  './libs/supabase.js',
-  './libs/jsqr.js'
+  './libs/supabase.js'
 ];
 
 self.addEventListener('install', e => {
