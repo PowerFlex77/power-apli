@@ -10,6 +10,7 @@
 <script src="libs/xlsx.full.min.js"></script>
 <script src="libs/jspdf.umd.min.js"></script>
 <script src="libs/supabase.js"></script>
+<script src="libs/jsqr.js"></script>
 <style>
   @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@300;400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
@@ -744,6 +745,36 @@
     color: var(--text2);
     float: right;
   }
+  /* RÉAPPRO / SCAN */
+  .reap-actions { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  .btn-scan { flex:1 1 100%; background:var(--accent); color:#fff; border:none; border-radius:10px; padding:16px; font-family:inherit; font-size:1.05rem; font-weight:700; cursor:pointer; }
+  .btn-scan:active { transform:scale(.98); }
+  .reap-table { width:100%; border-collapse:collapse; }
+  .reap-table th { text-align:left; font-size:.7rem; text-transform:uppercase; letter-spacing:.04em; color:var(--text2); padding:6px 4px; border-bottom:1.5px solid var(--border); }
+  .reap-table td { padding:7px 4px; border-bottom:1px solid var(--surface2); vertical-align:middle; }
+  .reap-ref { font-family:'IBM Plex Mono',monospace; font-weight:600; font-size:.85rem; word-break:break-all; }
+  .reap-des { font-size:.75rem; color:var(--text2); }
+  .reap-qty { width:96px; text-align:center; font-weight:700; font-size:1rem; padding:8px 4px; border:1.5px solid var(--border); border-radius:7px; font-family:inherit; }
+  .reap-del { background:none; border:none; font-size:1.1rem; cursor:pointer; padding:6px; }
+  .reap-flash { animation: reapflash 1.2s ease-out; }
+  @keyframes reapflash { from { background:#fde68a; } to { background:transparent; } }
+  #scanModal { display:none; position:fixed; inset:0; z-index:10001; background:#000; flex-direction:column; height:100vh; height:100dvh; }
+  .scan-bar { display:flex; align-items:center; gap:8px; background:#1a1a2e; color:#fff; padding:10px 12px; padding-top:max(10px, env(safe-area-inset-top)); }
+  .scan-bar .t { flex:1; font-weight:700; font-size:.95rem; }
+  .scan-bar button { border:none; border-radius:8px; padding:10px 14px; font-family:inherit; font-size:.85rem; font-weight:700; cursor:pointer; background:#16A34A; color:#fff; }
+  .scan-view { position:relative; flex:1; overflow:hidden; background:#000; }
+  #scanVideo { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+  .scan-frame { position:absolute; left:50%; top:42%; width:68%; max-width:320px; aspect-ratio:1; transform:translate(-50%,-50%); border:3px solid rgba(255,255,255,.9); border-radius:18px; box-shadow:0 0 0 100vmax rgba(0,0,0,.45); pointer-events:none; }
+  .scan-msg { position:absolute; left:0; right:0; top:10px; text-align:center; color:#fff; font-size:.85rem; padding:0 16px; text-shadow:0 1px 3px #000; }
+  .scan-sheet { display:none; background:#fff; padding:14px 14px max(14px, env(safe-area-inset-bottom)); border-radius:16px 16px 0 0; box-shadow:0 -4px 20px rgba(0,0,0,.35); }
+  .scan-sheet label { font-size:.7rem; text-transform:uppercase; color:var(--text2); font-weight:700; }
+  .scan-sheet input { width:100%; box-sizing:border-box; font-family:inherit; border:1.5px solid var(--border); border-radius:8px; padding:10px; font-size:1.05rem; margin:4px 0 8px; }
+  .scan-sheet input.q { font-size:1.6rem; font-weight:700; text-align:center; }
+  .scan-des { font-size:.85rem; color:var(--text2); min-height:1.2em; margin-bottom:6px; }
+  .scan-btns { display:flex; gap:8px; }
+  .scan-btns button { flex:1; border:none; border-radius:10px; padding:14px; font-family:inherit; font-weight:700; font-size:.95rem; cursor:pointer; }
+  .scan-btns .ok { background:#16A34A; color:#fff; flex:2; }
+  .scan-btns .no { background:var(--surface2); color:var(--text); }
 </style>
 </head>
 <body>
@@ -780,6 +811,7 @@
   <div class="tab" onclick="switchTab('nouveau')" id="tab-nouveau">✏️ Nouveau</div>
   <div class="tab" onclick="switchTab('afacturer')" id="tab-afacturer">💶 À facturer<span id="afact-count" class="tab-count"></span></div>
   <div class="tab" onclick="switchTab('articles')" id="tab-articles">📦 Articles</div>
+  <div class="tab" onclick="switchTab('reappro')" id="tab-reappro">📲 Réappro<span id="reap-count" class="tab-count"></span></div>
 </div>
 
 <!-- PAGE: LISTE DES BONS -->
@@ -1066,6 +1098,51 @@
       <button class="btn-icon" onclick="deleteAllCatalogue()" title="Vider le catalogue" style="color:#cc3333;border-color:#cc3333">🗑️ Tout supprimer</button>
     </div>
     <div style="margin-top:16px" id="catalogue-list"></div>
+  </div>
+</div>
+
+<!-- PAGE: RÉAPPRO (scan QR / codes-barres) -->
+<div class="page" id="page-reappro">
+  <div class="section-card">
+    <div class="section-title">Réappro — scan des références</div>
+    <div class="reap-actions">
+      <button class="btn-scan" onclick="openScanner(false)">📷 Scanner un QR code</button>
+      <button class="btn-scan" id="btnDg" onclick="toggleDouchette()" style="background:var(--accent2)">🔫 Scanner avec la douchette</button>
+      <button class="btn-icon" onclick="openScanner(true)">✍️ Saisie manuelle</button>
+      <button class="btn-icon" onclick="exportReappro()">📥 Excel</button>
+      <button class="btn-icon" onclick="copyReappro()">📋 Copier</button>
+      <button class="btn-icon" onclick="clearReappro()" style="color:#cc3333;border-color:#cc3333">🗑️ Vider</button>
+    </div>
+    <div id="dgPanel" style="display:none;background:#eef4ff;border:1.5px solid var(--accent2);border-radius:10px;padding:12px;margin-bottom:12px">
+      <div style="font-weight:700;font-size:.9rem;margin-bottom:6px">🔫 Douchette active — scannez</div>
+      <input type="text" id="dgRef" class="reap-qty" style="width:100%;box-sizing:border-box;text-align:left;font-family:'IBM Plex Mono',monospace" inputmode="none" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="La référence scannée apparaît ici" oninput="dgInput()" onkeydown="dgRefKey(event)" onblur="dgRefocus()">
+      <div id="dgDes" class="reap-des" style="min-height:1.3em;margin:4px 0"></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:.85rem;margin:6px 0"><input type="checkbox" id="dgPlusOne" onchange="dgSavePref()"> 1 scan = +1 pièce (sans saisir de quantité)</label>
+      <div id="dgQtyRow" style="display:flex;gap:8px;align-items:center">
+        <input type="text" id="dgQty" class="reap-qty" style="flex:1;width:auto" inputmode="decimal" autocomplete="off" placeholder="Quantité" onkeydown="if(event.key==='Enter'){event.preventDefault();dgConfirm();}">
+        <button class="btn-import" onclick="dgConfirm()" style="padding:12px 16px">✔ Ajouter</button>
+      </div>
+      <div style="margin-top:8px"><button class="btn-icon" onclick="toggleDouchette()">⏹ Arrêter la douchette</button></div>
+    </div>
+    <div id="reap-summary" style="font-size:.8rem;color:var(--text2);margin-bottom:8px"></div>
+    <div id="reap-list"></div>
+  </div>
+</div>
+
+<div id="scanModal">
+  <div class="scan-bar"><div class="t" id="scanTitle">Scanner</div><button onclick="closeScanner()">✔ Terminer</button></div>
+  <div class="scan-view" id="scanView">
+    <video id="scanVideo" playsinline muted></video>
+    <div class="scan-frame" id="scanFrame"></div>
+    <div class="scan-msg" id="scanMsg">Visez le QR code</div>
+  </div>
+  <div class="scan-sheet" id="scanSheet">
+    <label>Référence</label>
+    <input type="text" id="scanRef" autocomplete="off" autocapitalize="characters" oninput="scanRefInput()">
+    <div class="scan-des" id="scanDes"></div>
+    <label>Quantité</label>
+    <input type="text" class="q" id="scanQty" inputmode="decimal" autocomplete="off" onkeydown="if(event.key==='Enter'){event.preventDefault();scanConfirm();}">
+    <div class="scan-btns"><button class="no" onclick="scanCancel()">Annuler</button><button class="ok" onclick="scanConfirm()" id="scanOk">✔ Ajouter</button></div>
   </div>
 </div>
 
@@ -1445,6 +1522,256 @@ function registerSW() {
   }).catch(e => console.warn('Service worker:', e));
 }
 
+// ============================================================
+// RÉAPPRO : scan QR / codes-barres → quantité → tableau
+// ============================================================
+let reappro = [];            // [{ref, des, qty, date}]
+let reapMap = null, reapMapSrc = null, reapMapLen = -1;
+let scanStream = null, scanRaf = 0, scanDetector = null, scanPaused = false, scanManual = false;
+let scanLast = '', scanLastAt = 0, scanCanvas = null, scanTick = 0, scanFlashRef = null;
+
+async function saveReappro() { try { await kvSet('reappro', reappro); } catch (e) { console.warn('Réappro non sauvegardé', e); } }
+
+function reapLookup(code) {
+  if (reapMap === null || reapMapSrc !== catalogue || reapMapLen !== catalogue.length) {
+    reapMap = new Map();
+    catalogue.forEach(a => { const k = String(a.ref).trim().toLowerCase(); if (k && !reapMap.has(k)) reapMap.set(k, a); });
+    reapMapSrc = catalogue; reapMapLen = catalogue.length;
+  }
+  const raw = String(code || '').trim();
+  if (!raw) return null;
+  let a = reapMap.get(raw.toLowerCase());
+  if (a) return a;
+  // le QR peut contenir autre chose que la référence seule : on teste chaque morceau
+  for (const tok of raw.split(/[\s;|,]+/)) { a = reapMap.get(tok.toLowerCase()); if (a) return a; }
+  return null;
+}
+function cleanScanned(v) {
+  const s = String(v || '').trim().split(/\r?\n/)[0].trim();
+  const a = reapLookup(s);
+  return a ? String(a.ref).trim() : s;      // si connue, on prend la référence exacte du catalogue
+}
+function fmtQty(q) { return Number.isInteger(q) ? String(q) : String(Math.round(q * 1000) / 1000).replace('.', ','); }
+function parseQty(v) { const n = parseFloat(String(v).replace(',', '.').replace(/\s/g, '')); return isFinite(n) ? n : NaN; }
+
+function renderReappro() {
+  const box = document.getElementById('reap-list');
+  if (!box) return;
+  const total = reappro.reduce((s, r) => s + (r.qty || 0), 0);
+  document.getElementById('reap-count').textContent = reappro.length ? String(reappro.length) : '';
+  document.getElementById('reap-summary').textContent = reappro.length
+    ? reappro.length + ' référence(s) — ' + fmtQty(total) + ' pièce(s) au total' : '';
+  if (!reappro.length) { box.innerHTML = '<p style="color:var(--text2);font-size:.85rem;text-align:center;padding:18px 0">Aucune référence scannée.<br>Appuyez sur « Scanner un QR code ».</p>'; return; }
+  box.innerHTML = '<table class="reap-table"><thead><tr><th>Référence / Désignation</th><th style="text-align:center">Qté</th><th></th></tr></thead><tbody>' +
+    reappro.map((r, i) =>
+      '<tr class="' + (r.ref === scanFlashRef ? 'reap-flash' : '') + '"><td><div class="reap-ref">' + escHtml(r.ref) + '</div><div class="reap-des">' + escHtml(r.des || '') + '</div></td>' +
+      '<td style="text-align:center"><input class="reap-qty" type="text" inputmode="decimal" value="' + escHtml(fmtQty(r.qty)) + '" onchange="reapSetQty(' + i + ',this.value)"></td>' +
+      '<td><button class="reap-del" onclick="reapDel(' + i + ')" title="Supprimer">🗑️</button></td></tr>').join('') +
+    '</tbody></table>';
+  scanFlashRef = null;
+}
+async function reapSetQty(i, v) {
+  const q = parseQty(v);
+  if (!reappro[i]) return;
+  if (isNaN(q) || q <= 0) { renderReappro(); toast('⚠️ Quantité invalide'); return; }
+  reappro[i].qty = q; await saveReappro(); renderReappro();
+}
+async function reapDel(i) {
+  if (!reappro[i]) return;
+  if (!confirm('Supprimer ' + reappro[i].ref + ' ?')) return;
+  reappro.splice(i, 1); await saveReappro(); renderReappro();
+}
+async function clearReappro() {
+  if (!reappro.length) return;
+  if (!confirm('Vider tout le tableau de réappro (' + reappro.length + ' lignes) ?')) return;
+  reappro = []; await saveReappro(); renderReappro();
+}
+async function addReappro(ref, qty) {
+  const key = ref.trim().toLowerCase();
+  const cat = reapLookup(ref);
+  const ex = reappro.find(r => r.ref.trim().toLowerCase() === key);
+  if (ex) { ex.qty += qty; ex.date = new Date().toISOString(); if (cat && !ex.des) ex.des = cat.des || ''; }
+  else reappro.unshift({ ref: ref.trim(), des: cat ? (cat.des || '') : '', qty, date: new Date().toISOString() });
+  scanFlashRef = ref.trim();
+  await saveReappro(); renderReappro();
+}
+
+function reapRows() {
+  return reappro.slice().reverse().map(r => ({ 'Référence': r.ref, 'Désignation': r.des || '', 'Quantité': r.qty, 'Date': new Date(r.date).toLocaleString('fr-FR') }));
+}
+function exportReappro() {
+  if (!reappro.length) { toast('Tableau vide'); return; }
+  const ws = XLSX.utils.json_to_sheet(reapRows());
+  ws['!cols'] = [{ wch: 24 }, { wch: 48 }, { wch: 10 }, { wch: 18 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Réappro');
+  XLSX.writeFile(wb, 'Reappro_' + new Date().toISOString().slice(0, 10) + '.xlsx');
+  toast('📥 Excel généré');
+}
+async function copyReappro() {
+  if (!reappro.length) { toast('Tableau vide'); return; }
+  const t = reapRows().map(r => [r['Référence'], r['Désignation'], r['Quantité']].join('\t')).join('\n');
+  try { await navigator.clipboard.writeText(t); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
+  toast('📋 Copié (collable dans Excel)');
+}
+
+// ---- scanner ----
+function scanBeep() {
+  try {
+    const C = window.AudioContext || window.webkitAudioContext; const ctx = new C();
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 1100; g.gain.value = 0.15;
+    o.connect(g); g.connect(ctx.destination); o.start(); setTimeout(() => { o.stop(); ctx.close(); }, 110);
+  } catch (e) {}
+  if (navigator.vibrate) navigator.vibrate(60);
+}
+async function openScanner(manual) {
+  scanManual = !!manual; scanPaused = false; scanLast = ''; scanLastAt = 0;
+  document.getElementById('scanModal').style.display = 'flex';
+  document.getElementById('scanTitle').textContent = manual ? 'Saisie manuelle' : 'Scanner';
+  document.getElementById('scanView').style.display = manual ? 'none' : 'block';
+  document.getElementById('scanSheet').style.display = 'none';
+  if (manual) { showScanSheet(''); return; }
+  const msg = document.getElementById('scanMsg');
+  msg.textContent = 'Démarrage de la caméra…';
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Caméra indisponible');
+    scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false });
+    const v = document.getElementById('scanVideo'); v.srcObject = scanStream; await v.play();
+    scanDetector = null;
+    if ('BarcodeDetector' in window) {
+      try {
+        const fm = BarcodeDetector.getSupportedFormats ? await BarcodeDetector.getSupportedFormats() : null;
+        scanDetector = fm && fm.length ? new BarcodeDetector({ formats: fm }) : new BarcodeDetector();
+      } catch (e) { scanDetector = null; }
+    }
+    msg.textContent = 'Visez le QR code';
+    scanLoop();
+  } catch (e) {
+    console.warn('Caméra:', e);
+    msg.textContent = '📵 Caméra indisponible (' + (e.name === 'NotAllowedError' ? 'autorisation refusée' : e.message || e) + '). Autorisez la caméra dans le navigateur, ou utilisez la saisie manuelle.';
+  }
+}
+function closeScanner() {
+  cancelAnimationFrame(scanRaf); scanRaf = 0;
+  if (scanStream) { scanStream.getTracks().forEach(t => t.stop()); scanStream = null; }
+  const v = document.getElementById('scanVideo'); if (v) v.srcObject = null;
+  document.getElementById('scanModal').style.display = 'none';
+  renderReappro();
+}
+function scanLoop() {
+  scanRaf = requestAnimationFrame(async () => {
+    if (!scanStream) return;
+    const v = document.getElementById('scanVideo');
+    if (!scanPaused && v.readyState >= 2 && (++scanTick % 4 === 0)) {
+      let val = null;
+      try {
+        if (scanDetector) {
+          const r = await scanDetector.detect(v); if (r && r.length) val = r[0].rawValue;
+        } else if (window.jsQR) {
+          const w = Math.min(640, v.videoWidth), hh = Math.round(w * v.videoHeight / v.videoWidth);
+          scanCanvas = scanCanvas || document.createElement('canvas'); scanCanvas.width = w; scanCanvas.height = hh;
+          const cx = scanCanvas.getContext('2d', { willReadFrequently: true }); cx.drawImage(v, 0, 0, w, hh);
+          const q = jsQR(cx.getImageData(0, 0, w, hh).data, w, hh); if (q) val = q.data;
+        }
+      } catch (e) {}
+      if (val) onScanned(val);
+    }
+    scanLoop();
+  });
+}
+function onScanned(val) {
+  const now = Date.now();
+  if (val === scanLast && now - scanLastAt < 2500) { scanLastAt = now; return; }
+  scanLast = val; scanLastAt = now;
+  scanBeep(); scanPaused = true;
+  showScanSheet(cleanScanned(val));
+}
+function showScanSheet(ref) {
+  const s = document.getElementById('scanSheet'); s.style.display = 'block';
+  document.getElementById('scanRef').value = ref;
+  document.getElementById('scanQty').value = '';
+  scanRefInput();
+  setTimeout(() => { const el = document.getElementById(ref ? 'scanQty' : 'scanRef'); el.focus(); }, 60);
+}
+function scanRefInput() {
+  const ref = document.getElementById('scanRef').value;
+  const cat = reapLookup(ref);
+  const ex = reappro.find(r => r.ref.trim().toLowerCase() === ref.trim().toLowerCase());
+  let t = ref.trim() ? (cat ? (cat.des || '') : '⚠️ Référence hors catalogue') : '';
+  if (ex) t += (t ? '  —  ' : '') + 'déjà ' + fmtQty(ex.qty) + ' dans le tableau';
+  document.getElementById('scanDes').textContent = t;
+}
+async function scanConfirm() {
+  const ref = document.getElementById('scanRef').value.trim();
+  const q = parseQty(document.getElementById('scanQty').value);
+  if (!ref) { toast('Référence manquante'); return; }
+  if (isNaN(q) || q <= 0) { toast('Indiquez une quantité'); document.getElementById('scanQty').focus(); return; }
+  await addReappro(ref, q);
+  toast('✅ ' + ref + ' × ' + fmtQty(q));
+  document.getElementById('scanSheet').style.display = 'none';
+  if (scanManual) showScanSheet(''); else { scanPaused = false; }
+}
+function scanCancel() {
+  document.getElementById('scanSheet').style.display = 'none';
+  if (scanManual) { closeScanner(); return; }
+  scanPaused = false; scanLastAt = Date.now();
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && scanStream) closeScanner(); });
+// ---- douchette (scanner Bluetooth / USB qui "tape" le code comme un clavier) ----
+let dgActive = false;
+function dgPlusOne() { return document.getElementById('dgPlusOne').checked; }
+function dgSavePref() { try { localStorage.setItem('dgPlusOne', dgPlusOne() ? '1' : '0'); } catch (e) {} dgUpdateRow(); dgRefocus(true); }
+function dgUpdateRow() { document.getElementById('dgQtyRow').style.display = dgPlusOne() ? 'none' : 'flex'; }
+function toggleDouchette() {
+  dgActive = !dgActive;
+  const panel = document.getElementById('dgPanel');
+  panel.style.display = dgActive ? 'block' : 'none';
+  document.getElementById('btnDg').style.display = dgActive ? 'none' : '';
+  if (dgActive) {
+    try { document.getElementById('dgPlusOne').checked = localStorage.getItem('dgPlusOne') === '1'; } catch (e) {}
+    dgUpdateRow(); dgReset(); panel.scrollIntoView({ block: 'nearest' });
+  }
+}
+function dgReset() {
+  document.getElementById('dgRef').value = ''; document.getElementById('dgQty').value = ''; document.getElementById('dgDes').textContent = '';
+  dgRefocus(true);
+}
+function dgRefocus(force) {
+  if (!dgActive) return;
+  if (force) document.getElementById('dgRef').focus();
+  setTimeout(() => {
+    const a = document.activeElement;
+    if (force || !a || a === document.body) document.getElementById('dgRef').focus();
+  }, 80);
+}
+function dgInput() {
+  const ref = document.getElementById('dgRef').value;
+  const cat = reapLookup(ref);
+  const ex = reappro.find(r => r.ref.trim().toLowerCase() === ref.trim().toLowerCase());
+  let t = ref.trim() ? (cat ? (cat.des || '') : '⚠️ Référence hors catalogue') : '';
+  if (ex) t += (t ? '  —  ' : '') + 'déjà ' + fmtQty(ex.qty);
+  document.getElementById('dgDes').textContent = t;
+}
+function dgRefKey(e) {
+  if (e.key !== 'Enter' && e.key !== 'Tab') return;
+  e.preventDefault();
+  const ref = cleanScanned(document.getElementById('dgRef').value);
+  if (!ref) return;
+  document.getElementById('dgRef').value = ref; dgInput(); scanBeep();
+  if (dgPlusOne()) dgConfirm(); else document.getElementById('dgQty').focus();
+}
+async function dgConfirm() {
+  const ref = document.getElementById('dgRef').value.trim();
+  if (!ref) { document.getElementById('dgRef').focus(); return; }
+  const q = dgPlusOne() ? 1 : parseQty(document.getElementById('dgQty').value);
+  if (isNaN(q) || q <= 0) { toast('Indiquez une quantité'); document.getElementById('dgQty').focus(); return; }
+  await addReappro(ref, q);
+  toast('✅ ' + ref + ' × ' + fmtQty(q));
+  dgReset();
+}
+
+
+
 async function initApp() {
   try {
     await idbOpen();
@@ -1454,6 +1781,7 @@ async function initApp() {
     catalogueDirty = !!(await kvGet('catalogueDirty'));
     pendingDeletes = (await kvGet('pendingDeletes')) || [];
     bonCounter = (await kvGet('counter')) || 0;
+    reappro = (await kvGet('reappro')) || [];
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   } catch (e) {
     console.error('IndexedDB indisponible:', e);
@@ -1461,6 +1789,7 @@ async function initApp() {
   }
   renderBonsList();
   renderCatalogue();
+  renderReappro();
   initNewBon();
   refreshSyncBadge();
   registerSW();
@@ -1492,6 +1821,7 @@ function switchTab(name) {
   if (name === 'bons')     renderBonsList();
   if (name === 'afacturer') renderAFacturer();
   if (name === 'articles') renderCatalogue();
+  if (name === 'reappro')  renderReappro();
   if (name === 'nouveau')  requestAnimationFrame(() => setupCanvas());
 }
 
